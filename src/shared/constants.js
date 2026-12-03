@@ -283,6 +283,7 @@ export const DEFAULT_SETTINGS = {
   autoRefreshEnabled: true,
   autoRefreshMinutes: DEFAULT_AUTO_REFRESH_MINUTES,
   mailAccounts: [],
+  excludedSyncAccountIds: [],
   outlookClientId: '',
   outlookTenant: 'common',
   gmailClientId: '',
@@ -307,6 +308,7 @@ export const STORAGE_KEYS = {
   ARCHIVE: 'maillens_archive_v1',
   CACHE: 'maillens_summary_cache_v1',
   OAUTH_TOKENS: 'maillens_oauth_tokens_v1',
+  INBOX_CACHE: 'maillens_inbox_cache_v1',
 };
 
 export const CACHE_MAX_ENTRIES = 50;

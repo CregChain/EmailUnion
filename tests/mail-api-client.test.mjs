@@ -517,3 +517,56 @@ test('multi-account results keep certificate details for the UI', async () => {
   assert.equal(res.errors[0].code, 'CERT_INVALID');
   assert.equal(res.errors[0].cert.host, 'imap.qq.com');
 });
+
+test('fetchMultiAccountInbox with accountIds skips unselected accounts with zero server requests', async () => {
+  const requestedHosts = [];
+  const mockFetch = async (url, opts) => {
+    requestedHosts.push(url);
+    if (url.includes('graph.microsoft.com')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          value: [
+            {
+              id: 'ms_only',
+              subject: 'Selected Outlook',
+              from: { emailAddress: { name: 'MS', address: 'ms@outlook.com' } },
+              receivedDateTime: '2026-12-03T10:00:00Z',
+              bodyPreview: 'ok',
+              isRead: false,
+            },
+          ],
+        }),
+      };
+    }
+    const body = JSON.parse(opts?.body || '{}');
+    throw new Error(`Unselected IMAP host must not be contacted: ${body.host}`);
+  };
+
+  const accounts = [
+    { id: 'acc_qq', label: 'QQ', provider: 'imap_qq', imapHost: 'imap.qq.com', email: 'a@qq.com', password: 'p1', enabled: true },
+    { id: 'acc_out', label: 'Outlook', provider: 'outlook_api', accessToken: 'tok', enabled: true },
+    { id: 'acc_163', label: '163', provider: 'imap_163', imapHost: 'imap.163.com', email: 'b@163.com', password: 'p2', enabled: true },
+  ];
+
+  const onlyOut = await fetchMultiAccountInbox(accounts, {
+    accountIds: ['acc_out'],
+    limitPerAccount: 30,
+    fetchImpl: mockFetch,
+  });
+  assert.equal(onlyOut.items.length, 1);
+  assert.equal(onlyOut.items[0].accountId, 'acc_out');
+  assert.equal(requestedHosts.length, 1);
+  assert.match(requestedHosts[0], /graph\.microsoft\.com/);
+
+  const none = await fetchMultiAccountInbox(accounts, {
+    accountIds: [],
+    limitPerAccount: 30,
+    fetchImpl: async () => {
+      throw new Error('Zero requests expected when accountIds is empty');
+    },
+  });
+  assert.equal(none.items.length, 0);
+  assert.equal(none.accountSummaries.length, 0);
+});

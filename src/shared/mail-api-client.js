@@ -805,13 +805,22 @@ export async function fetchMultiAccountInbox(
   {
     limitPerAccount = 30,
     cursorsByAccount = null,
+    accountIds = null,
     bridgeUrl = 'http://127.0.0.1:19527',
     fetchImpl = globalThis.fetch,
   } = {}
 ) {
   const isPaginating = Boolean(cursorsByAccount);
+  const allowedIds =
+    accountIds instanceof Set
+      ? new Set(Array.from(accountIds, (id) => String(id)))
+      : Array.isArray(accountIds)
+        ? new Set(accountIds.map((id) => String(id)))
+        : null;
+
   const enabled = (accounts || []).filter((a) => {
     if (!a || a.enabled === false) return false;
+    if (allowedIds && !allowedIds.has(String(a.id))) return false;
     if (isPaginating) {
       return cursorsByAccount[a.id] !== undefined && cursorsByAccount[a.id] !== null;
     }

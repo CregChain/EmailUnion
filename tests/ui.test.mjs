@@ -22,10 +22,12 @@ test('app.js, constants.js, and inbox-view.js contain zero emojis in UI strings'
   const appJs = fs.readFileSync(path.join(rootDir, 'src/sidepanel/app.js'), 'utf8');
   const constantsJs = fs.readFileSync(path.join(rootDir, 'src/shared/constants.js'), 'utf8');
   const inboxViewJs = fs.readFileSync(path.join(rootDir, 'src/shared/inbox-view.js'), 'utf8');
+  const inboxSyncJs = fs.readFileSync(path.join(rootDir, 'src/shared/inbox-sync.js'), 'utf8');
 
   assert.equal(EMOJI_RE.test(appJs), false, 'app.js should contain zero emojis');
   assert.equal(EMOJI_RE.test(constantsJs), false, 'constants.js should contain zero emojis');
   assert.equal(EMOJI_RE.test(inboxViewJs), false, 'inbox-view.js should contain zero emojis');
+  assert.equal(EMOJI_RE.test(inboxSyncJs), false, 'inbox-sync.js should contain zero emojis');
 });
 
 test('showToast reuses a single activeToast element without vertical stacking', () => {
@@ -123,4 +125,16 @@ test('Auto-refresh interval controls enforce minimum 10 minutes and background a
   assert.match(html, /id="inboxRefreshMeta"/);
   assert.match(appJs, /AUTO_REFRESH_INBOX/);
   assert.match(appJs, /normalizeRefreshIntervalMinutes/);
+});
+
+test('Inbox supports selective API pulling with cached fallback for unselected accounts', () => {
+  const html = fs.readFileSync(path.join(rootDir, 'src/sidepanel/index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(rootDir, 'src/sidepanel/app.js'), 'utf8');
+
+  assert.match(html, /id="inboxSyncAccountsBar"/);
+  assert.match(appJs, /partitionSyncAccounts/);
+  assert.match(appJs, /mergeInboxSyncResult/);
+  assert.match(appJs, /getInboxCache/);
+  assert.match(appJs, /saveInboxCache/);
+  assert.match(appJs, /excludedSyncAccountIds/);
 });

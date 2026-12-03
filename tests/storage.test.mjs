@@ -7,10 +7,13 @@ import {
 } from '../src/shared/constants.js';
 import {
   clearArchive,
+  clearInboxCache,
   deleteArchiveItem,
   getArchive,
+  getInboxCache,
   getSettings,
   saveEmailToArchive,
+  saveInboxCache,
   saveSettings,
   toggleTodoInArchive,
 } from '../src/shared/storage.js';
@@ -90,4 +93,31 @@ test('normalizeRefreshIntervalMinutes enforces strict 10-minute minimum and stor
   const reloaded = await getSettings();
   assert.equal(reloaded.autoRefreshEnabled, true);
   assert.equal(reloaded.autoRefreshMinutes, 10);
+});
+
+test('inbox cache helpers and excludedSyncAccountIds normalization persist cleanly', async () => {
+  const settings = await saveSettings({
+    excludedSyncAccountIds: [' acc_1 ', '', 'acc_2', 'acc_1'],
+  });
+  assert.deepEqual(settings.excludedSyncAccountIds, ['acc_1', 'acc_2']);
+
+  await clearInboxCache();
+  const empty = await getInboxCache();
+  assert.deepEqual(empty.items, []);
+  assert.deepEqual(empty.accountSummaries, []);
+
+  const stored = await saveInboxCache({
+    items: [{ id: 'acc_1::1', accountId: 'acc_1', subject: 'Cached Subject' }],
+    accountSummaries: [{ accountId: 'acc_1', count: 1, total: 1 }],
+    nextCursors: { acc_1: 1 },
+    hasMore: true,
+    totalCount: 1,
+    syncedAtByAccount: { acc_1: 12345 },
+  });
+  assert.ok(stored.updatedAt > 0);
+
+  const loaded = await getInboxCache();
+  assert.equal(loaded.items.length, 1);
+  assert.equal(loaded.items[0].subject, 'Cached Subject');
+  assert.equal(loaded.syncedAtByAccount.acc_1, 12345);
 });

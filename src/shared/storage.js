@@ -27,6 +27,19 @@ async function storageSet(key, value) {
   memoryFallback.set(key, value);
 }
 
+function normalizeStringIdList(value) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const raw of value) {
+    const id = String(raw || '').trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
 export async function getSettings() {
   const stored = await storageGet(STORAGE_KEYS.SETTINGS, {});
   const merged = { ...DEFAULT_SETTINGS, ...(stored || {}) };
@@ -56,6 +69,7 @@ export async function getSettings() {
 
   merged.autoRefreshEnabled = merged.autoRefreshEnabled !== false;
   merged.autoRefreshMinutes = normalizeRefreshIntervalMinutes(merged.autoRefreshMinutes);
+  merged.excludedSyncAccountIds = normalizeStringIdList(merged.excludedSyncAccountIds);
 
   return merged;
 }
@@ -65,6 +79,7 @@ export async function saveSettings(partial) {
   const next = { ...current, ...(partial || {}) };
   next.autoRefreshEnabled = next.autoRefreshEnabled !== false;
   next.autoRefreshMinutes = normalizeRefreshIntervalMinutes(next.autoRefreshMinutes);
+  next.excludedSyncAccountIds = normalizeStringIdList(next.excludedSyncAccountIds);
   await storageSet(STORAGE_KEYS.SETTINGS, next);
   return next;
 }
@@ -220,4 +235,45 @@ export async function deleteOAuthToken(accountId) {
 export async function clearOAuthTokens() {
   await storageSet(STORAGE_KEYS.OAUTH_TOKENS, {});
   return {};
+}
+
+function normalizeInboxCacheSnapshot(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    items: Array.isArray(src.items) ? src.items : [],
+    accountSummaries: Array.isArray(src.accountSummaries) ? src.accountSummaries : [],
+    nextCursors:
+      src.nextCursors && typeof src.nextCursors === 'object' && !Array.isArray(src.nextCursors)
+        ? { ...src.nextCursors }
+        : {},
+    hasMore: Boolean(src.hasMore),
+    totalCount: Number.isFinite(Number(src.totalCount)) ? Number(src.totalCount) : 0,
+    syncedAtByAccount:
+      src.syncedAtByAccount &&
+      typeof src.syncedAtByAccount === 'object' &&
+      !Array.isArray(src.syncedAtByAccount)
+        ? { ...src.syncedAtByAccount }
+        : {},
+    updatedAt: Number.isFinite(Number(src.updatedAt)) ? Number(src.updatedAt) : 0,
+  };
+}
+
+export async function getInboxCache() {
+  const stored = await storageGet(STORAGE_KEYS.INBOX_CACHE, null);
+  return normalizeInboxCacheSnapshot(stored);
+}
+
+export async function saveInboxCache(snapshot) {
+  const normalized = {
+    ...normalizeInboxCacheSnapshot(snapshot),
+    updatedAt: Date.now(),
+  };
+  await storageSet(STORAGE_KEYS.INBOX_CACHE, normalized);
+  return normalized;
+}
+
+export async function clearInboxCache() {
+  const empty = normalizeInboxCacheSnapshot(null);
+  await storageSet(STORAGE_KEYS.INBOX_CACHE, empty);
+  return empty;
 }

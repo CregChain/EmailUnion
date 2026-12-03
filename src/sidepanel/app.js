@@ -20,14 +20,17 @@ import {
 } from '../shared/sanitizer.js';
 import {
   clearArchive,
+  clearInboxCache,
   clearSummaryCache,
   deleteArchiveItem,
   deleteOAuthToken,
   getArchive,
+  getInboxCache,
   getOAuthTokens,
   getSettings,
   getSummaryCache,
   saveEmailToArchive,
+  saveInboxCache,
   saveOAuthToken,
   saveSettings,
   setSummaryCache,
@@ -59,7 +62,18 @@ import {
   buildMailboxGroups,
   computeInboxStats,
   filterInboxItems,
+  getMailboxGroupTitle,
 } from '../shared/inbox-view.js';
+import {
+  createEmptyInboxSnapshot,
+  filterSelectableCursors,
+  mergeInboxPageResult,
+  mergeInboxSyncResult,
+  normalizeExcludedSyncAccountIds,
+  partitionSyncAccounts,
+  pruneInboxSnapshotForAccounts,
+  trimInboxSnapshotForStorage,
+} from '../shared/inbox-sync.js';
 
 /** Hard ceiling for one inbox synchronisation so the button can never stay stuck. */
 const INBOX_SCAN_TIMEOUT_MS = 180000;
@@ -91,6 +105,7 @@ const state = {
   inboxCursors: {},
   inboxHasMore: false,
   inboxTotalCount: 0,
+  inboxSyncedAtByAccount: {},
   inboxViewMode: 'overview',
   activeMailboxGroup: null,
   inboxStatFilter: 'all',
@@ -158,6 +173,15 @@ function downloadTextFile(filename, content, mime = 'text/markdown;charset=utf-8
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function openExternalUrl(url) {
+  if (!url) return;
+  if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
+    chrome.tabs.create({ url });
+  } else {
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+}
+
 function applyAppTheme(themeSetting) {
   let effective = themeSetting || 'auto';
   if (effective === 'auto') {
@@ -169,6 +193,69 @@ function applyAppTheme(themeSetting) {
 
 function getEnabledMailAccounts(settings = state.settings) {
   return (settings?.mailAccounts || []).filter((a) => a && a.enabled !== false);
+}
+
+function getInboxSyncPartition(accounts = getEnabledMailAccounts()) {
+  return partitionSyncAccounts(accounts, state.settings?.excludedSyncAccountIds || []);
+}
+
+function classifyAndStampInboxItem(item) {
+  const classified = classifyInboxItemLocally(item);
+  classified._archiveKey = classified._archiveKey || getInboxArchiveKey(classified);
+  return classified;
+}
+
+function getCurrentInboxSnapshot() {
+  return {
+    items: state.inboxItems,
+    accountSummaries: state.inboxAccountSummaries,
+    nextCursors: state.inboxCursors,
+    hasMore: state.inboxHasMore,
+    totalCount: state.inboxTotalCount,
+    syncedAtByAccount: state.inboxSyncedAtByAccount,
+    updatedAt: state.lastInboxRefreshAt || 0,
+  };
+}
+
+function applyInboxSnapshot(snapshot) {
+  const next = snapshot || createEmptyInboxSnapshot();
+  state.inboxItems = Array.isArray(next.items)
+    ? next.items.map((it) => ({
+        ...it,
+        _archiveKey: it._archiveKey || getInboxArchiveKey(it),
+      }))
+    : [];
+  state.inboxAccountSummaries = Array.isArray(next.accountSummaries) ? next.accountSummaries : [];
+  state.inboxCursors = next.nextCursors && typeof next.nextCursors === 'object' ? next.nextCursors : {};
+  state.inboxHasMore = Boolean(next.hasMore);
+  state.inboxTotalCount = Number(next.totalCount) || 0;
+  state.inboxSyncedAtByAccount =
+    next.syncedAtByAccount && typeof next.syncedAtByAccount === 'object'
+      ? next.syncedAtByAccount
+      : {};
+  const classifyBtn = $('btnAiClassifyInbox');
+  if (classifyBtn) {
+    classifyBtn.disabled = state.inboxItems.length === 0;
+  }
+}
+
+async function persistCurrentInboxSnapshot() {
+  try {
+    await saveInboxCache(trimInboxSnapshotForStorage(getCurrentInboxSnapshot()));
+  } catch {
+    // Cache persistence failures must not block rendering
+  }
+}
+
+function updateInboxProviderBadge(accounts = getEnabledMailAccounts(), summaries = state.inboxAccountSummaries) {
+  if (state.email) return;
+  if (accounts.length > 1) {
+    setProviderBadge('generic', `多邮箱 API (${summaries.length}/${accounts.length})`);
+  } else if (summaries[0]) {
+    setProviderBadge(summaries[0].provider, summaries[0].accountLabel);
+  } else {
+    updateDefaultProviderBadge();
+  }
 }
 
 function getMailApiPreset(providerId = state.settings?.mailApiProvider) {
@@ -580,43 +667,99 @@ async function handleAskQuestion(question) {
 }
 
 // --- Organizer: Multi-Account API Inbox ---
-function renderInboxResults() {
-  const allItems = state.inboxItems;
-  const groupNavEl = $('inboxGroupNav');
-  const statsEl = $('inboxStats');
-  const filterEl = $('inboxCategoryFilter');
-  const listEl = $('inboxList');
-  const loadMoreBtn = $('btnLoadMoreInbox');
-
-  document.querySelectorAll('#inboxViewModeBar .view-mode-btn').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.view === state.inboxViewMode);
+function formatSyncAccountChipLabel(account, titleCounts) {
+  const preset = getMailApiPreset(account?.provider);
+  const baseTitle = getMailboxGroupTitle({
+    label: account?.label,
+    provider: account?.provider,
+    providerName: preset.providerName,
   });
+  if ((titleCounts.get(baseTitle) || 0) > 1 && account?.email) {
+    return `${baseTitle} (${account.email})`;
+  }
+  return baseTitle;
+}
 
-  const groups = buildMailboxGroups(
-    allItems,
-    getEnabledMailAccounts(),
-    state.inboxAccountSummaries
-  );
-  if (state.activeMailboxGroup && !groups.some((g) => g.id === state.activeMailboxGroup)) {
-    state.activeMailboxGroup = null;
+function renderInboxSyncSelector(accounts = getEnabledMailAccounts()) {
+  const bar = $('inboxSyncAccountsBar');
+  if (!bar) return;
+  if (!accounts.length) {
+    bar.innerHTML = '';
+    bar.classList.add('hidden');
+    return;
   }
 
-  // View A: Mailbox Groups landing list
-  if (state.inboxViewMode === 'groups' && !state.activeMailboxGroup) {
-    groupNavEl?.classList.add('hidden');
-    statsEl.classList.add('hidden');
-    filterEl.classList.add('hidden');
-    if (loadMoreBtn) loadMoreBtn.classList.add('hidden');
+  const { selectedAccounts, skippedAccounts, excludedIds } = getInboxSyncPartition(accounts);
+  const excludedSet = new Set(excludedIds);
+  const allSelected = skippedAccounts.length === 0;
 
-    if (!groups.length) {
-      listEl.innerHTML =
-        '<div class="card muted-empty">尚未添加已启用的邮箱账号。请点击右上角设置添加 QQ、Outlook、163 或 Gmail 账号后，此处会自动生成对应邮箱分组。</div>';
-      return;
-    }
+  const countsByAccount = new Map();
+  for (const item of state.inboxItems || []) {
+    if (!item?.accountId) continue;
+    countsByAccount.set(item.accountId, (countsByAccount.get(item.accountId) || 0) + 1);
+  }
 
-    listEl.innerHTML = groups
-      .map(
-        (g) => `
+  const titleCounts = new Map();
+  for (const acc of accounts) {
+    const preset = getMailApiPreset(acc.provider);
+    const title = getMailboxGroupTitle({
+      label: acc.label,
+      provider: acc.provider,
+      providerName: preset.providerName,
+    });
+    titleCounts.set(title, (titleCounts.get(title) || 0) + 1);
+  }
+
+  const summaryText = allSelected
+    ? `本次拉取：全部 ${accounts.length} 个邮箱 API`
+    : `本次拉取：已选 ${selectedAccounts.length}/${accounts.length} 个（未选使用上次缓存）`;
+
+  const actionAttr = allSelected ? 'clear-all' : 'select-all';
+  const actionLabel = allSelected ? '全不选' : '全选';
+
+  const chipsHtml = accounts
+    .map((acc) => {
+      const id = String(acc.id);
+      const selected = !excludedSet.has(id);
+      const label = formatSyncAccountChipLabel(acc, titleCounts);
+      const cachedCount = countsByAccount.get(id) || 0;
+      const statusTag = !selected
+        ? `<span class="sync-chip-tag">${cachedCount > 0 ? `缓存 ${cachedCount}` : '未拉取'}</span>`
+        : '';
+      return `<button type="button" class="sync-account-chip ${selected ? '' : 'is-skipped'}" data-sync-acc-id="${escapeHtml(id)}" aria-pressed="${selected ? 'true' : 'false'}" title="${escapeHtml(acc.email || label)}"><span class="sync-chip-check" aria-hidden="true"></span><span>${escapeHtml(label)}</span>${statusTag}</button>`;
+    })
+    .join('');
+
+  bar.classList.remove('hidden');
+  bar.innerHTML = `
+    <div class="sync-accounts-head">
+      <span class="sync-accounts-title">${escapeHtml(summaryText)}</span>
+      <button type="button" class="btn btn-xs btn-ghost" data-sync-action="${actionAttr}">${actionLabel}</button>
+    </div>
+    <div class="sync-accounts-chips">${chipsHtml}</div>
+  `;
+}
+
+function renderMailboxGroupCards(groups, allItems, skippedIdSet) {
+  const listEl = $('inboxList');
+  if (!groups.length) {
+    listEl.innerHTML =
+      '<div class="card muted-empty">尚未添加已启用的邮箱账号。请点击右上角设置添加 QQ、Outlook、163 或 Gmail 账号后，此处会自动生成对应邮箱分组。</div>';
+    return;
+  }
+
+  listEl.innerHTML = groups
+    .map((g) => {
+      const isSkipped = skippedIdSet.has(String(g.id));
+      let footerHint = '';
+      if (isSkipped && g.loadedCount > 0) {
+        footerHint = '<div class="muted-hint">未勾选拉取，当前展示上次缓存</div>';
+      } else if (isSkipped) {
+        footerHint = '<div class="muted-hint">未勾选拉取，且暂无上次缓存</div>';
+      } else if (allItems.length === 0) {
+        footerHint = '<div class="muted-hint">点击上方「拉取 API 收件箱」同步此邮箱邮件</div>';
+      }
+      return `
       <div class="card mailbox-group-card" data-group-id="${escapeHtml(g.id)}">
         <div class="group-card-head">
           <div>
@@ -631,10 +774,116 @@ function renderInboxResults() {
           <button type="button" class="stat-chip stat-chip-urgent group-urgent-btn" data-group-id="${escapeHtml(g.id)}" title="只看此分组的重要/紧急邮件">重要/紧急 ${g.urgentCount}</button>
           <span class="stat-chip">推广订阅 ${g.promoCount}</span>
         </div>
-        ${allItems.length === 0 ? '<div class="muted-hint">点击上方「拉取 API 收件箱」同步此邮箱邮件</div>' : ''}
-      </div>`
-      )
-      .join('');
+        ${footerHint}
+      </div>`;
+    })
+    .join('');
+}
+
+function renderInboxEmailCards(visible, inSpecificGroup) {
+  const listEl = $('inboxList');
+  if (!visible.length) {
+    const emptyNotice =
+      state.inboxStatFilter === 'urgent'
+        ? '当前分组暂无重要/紧急邮件。'
+        : inSpecificGroup
+          ? '当前邮箱分组暂无匹配邮件。'
+          : '当前筛选条件下暂无邮件。';
+    const resetHtml =
+      state.inboxStatFilter !== 'all' || state.inboxFilter !== 'all'
+        ? '<div style="margin-top:8px"><button type="button" class="btn btn-xs btn-outline reset-inbox-filter-btn">查看当前全部邮件</button></div>'
+        : '';
+    listEl.innerHTML = `<div class="card muted-empty"><div>${emptyNotice}</div>${resetHtml}</div>`;
+    return;
+  }
+
+  listEl.innerHTML = visible
+    .map((item) => {
+      const cat = CATEGORY_MAP[item.category] || CATEGORY_MAP.work;
+      const prio = PRIORITY_LEVELS[item.priority] || PRIORITY_LEVELS.normal;
+      const archiveKey = item._archiveKey || getInboxArchiveKey(item);
+      const saved = isEmailArchived(archiveKey);
+      return `
+      <div class="card inbox-card ${item.unread ? 'unread' : ''} is-api-item" data-inbox-id="${escapeHtml(item.id)}">
+        <div class="item-title-row">
+          <span class="item-subject">${item.unread ? '<span class="unread-dot" aria-label="未读"></span>' : ''}${escapeHtml(item.subject)}</span>
+          <span class="cat-badge" style="background:${cat.color}1f;color:${cat.color}">${cat.label}</span>
+        </div>
+        <div class="item-meta">
+          <span>${escapeHtml(item.sender)}${item.accountLabel ? ` · <span class="account-tag">${escapeHtml(item.accountLabel)}</span>` : ''}</span>
+          <span>${escapeHtml(item.date || '')}</span>
+        </div>
+        ${item.snippet ? `<p class="item-snippet">${escapeHtml(item.snippet)}</p>` : ''}
+        <div class="item-footer">
+          <span class="prio-badge" style="background:${prio.color}1f;color:${prio.color}">优先级: ${prio.label}</span>
+          <div class="bar-actions">
+            <button type="button" class="btn btn-xs btn-secondary open-api-btn" data-inbox-id="${escapeHtml(item.id)}">阅读总结</button>
+            <button type="button" class="btn btn-xs ${saved ? 'btn-archived' : 'btn-outline'} save-inbox-btn" data-inbox-id="${escapeHtml(item.id)}" data-archived="${saved ? '1' : '0'}">${saved ? '已归档' : '存入归档'}</button>
+          </div>
+        </div>
+      </div>`;
+    })
+    .join('');
+}
+
+function renderLoadMoreButton({ inSpecificGroup, groups, groupScopedCount, selectedIds, allItemsCount }) {
+  const loadMoreBtn = $('btnLoadMoreInbox');
+  if (!loadMoreBtn) return;
+
+  const selectableCursors = filterSelectableCursors(
+    state.inboxCursors,
+    selectedIds,
+    inSpecificGroup ? state.activeMailboxGroup : null
+  );
+  const hasMore = Object.keys(selectableCursors).length > 0;
+  loadMoreBtn.classList.toggle('hidden', !hasMore);
+  if (!hasMore) return;
+
+  if (inSpecificGroup) {
+    const activeGroupObj = groups.find((g) => g.id === state.activeMailboxGroup);
+    const total = activeGroupObj?.totalCount || 0;
+    loadMoreBtn.textContent =
+      total > groupScopedCount
+        ? `加载更多（已加载 ${groupScopedCount} / 共 ${total} 封）`
+        : '加载更多';
+    return;
+  }
+
+  loadMoreBtn.textContent =
+    state.inboxTotalCount > allItemsCount
+      ? `加载更多（已加载 ${allItemsCount} / 共 ${state.inboxTotalCount} 封）`
+      : '加载更多';
+}
+
+function renderInboxResults() {
+  const enabledAccounts = getEnabledMailAccounts();
+  renderInboxSyncSelector(enabledAccounts);
+
+  const allItems = state.inboxItems;
+  const groupNavEl = $('inboxGroupNav');
+  const statsEl = $('inboxStats');
+  const filterEl = $('inboxCategoryFilter');
+  const listEl = $('inboxList');
+  const loadMoreBtn = $('btnLoadMoreInbox');
+
+  document.querySelectorAll('#inboxViewModeBar .view-mode-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.view === state.inboxViewMode);
+  });
+
+  const { selectedIds, skippedIds } = getInboxSyncPartition(enabledAccounts);
+  const skippedIdSet = new Set(skippedIds);
+  const groups = buildMailboxGroups(allItems, enabledAccounts, state.inboxAccountSummaries);
+  if (state.activeMailboxGroup && !groups.some((g) => g.id === state.activeMailboxGroup)) {
+    state.activeMailboxGroup = null;
+  }
+
+  // View A: Mailbox Groups landing list
+  if (state.inboxViewMode === 'groups' && !state.activeMailboxGroup) {
+    groupNavEl?.classList.add('hidden');
+    statsEl.classList.add('hidden');
+    filterEl.classList.add('hidden');
+    if (loadMoreBtn) loadMoreBtn.classList.add('hidden');
+    renderMailboxGroupCards(groups, allItems, skippedIdSet);
     return;
   }
 
@@ -704,68 +953,14 @@ function renderInboxResults() {
     categoryFilter: state.inboxFilter,
   });
 
-  if (!visible.length) {
-    const emptyNotice =
-      state.inboxStatFilter === 'urgent'
-        ? '当前分组暂无重要/紧急邮件。'
-        : inSpecificGroup
-          ? '当前邮箱分组暂无匹配邮件。'
-          : '当前筛选条件下暂无邮件。';
-    listEl.innerHTML = `<div class="card muted-empty"><div>${emptyNotice}</div>${state.inboxStatFilter !== 'all' || state.inboxFilter !== 'all' ? '<div style="margin-top:8px"><button type="button" class="btn btn-xs btn-outline reset-inbox-filter-btn">查看当前全部邮件</button></div>' : ''}</div>`;
-  } else {
-    listEl.innerHTML = visible
-      .map((item) => {
-        const cat = CATEGORY_MAP[item.category] || CATEGORY_MAP.work;
-        const prio = PRIORITY_LEVELS[item.priority] || PRIORITY_LEVELS.normal;
-        const archiveKey = item._archiveKey || getInboxArchiveKey(item);
-        const saved = isEmailArchived(archiveKey);
-        return `
-      <div class="card inbox-card ${item.unread ? 'unread' : ''} is-api-item" data-inbox-id="${escapeHtml(item.id)}">
-        <div class="item-title-row">
-          <span class="item-subject">${item.unread ? '<span class="unread-dot" aria-label="未读"></span>' : ''}${escapeHtml(item.subject)}</span>
-          <span class="cat-badge" style="background:${cat.color}1f;color:${cat.color}">${cat.label}</span>
-        </div>
-        <div class="item-meta">
-          <span>${escapeHtml(item.sender)}${item.accountLabel ? ` · <span class="account-tag">${escapeHtml(item.accountLabel)}</span>` : ''}</span>
-          <span>${escapeHtml(item.date || '')}</span>
-        </div>
-        ${item.snippet ? `<p class="item-snippet">${escapeHtml(item.snippet)}</p>` : ''}
-        <div class="item-footer">
-          <span class="prio-badge" style="background:${prio.color}1f;color:${prio.color}">优先级: ${prio.label}</span>
-          <div class="bar-actions">
-            <button type="button" class="btn btn-xs btn-secondary open-api-btn" data-inbox-id="${escapeHtml(item.id)}">阅读总结</button>
-            <button type="button" class="btn btn-xs ${saved ? 'btn-archived' : 'btn-outline'} save-inbox-btn" data-inbox-id="${escapeHtml(item.id)}" data-archived="${saved ? '1' : '0'}">${saved ? '已归档' : '存入归档'}</button>
-          </div>
-        </div>
-      </div>`;
-      })
-      .join('');
-  }
-
-  if (loadMoreBtn) {
-    if (inSpecificGroup) {
-      const groupCursor = state.inboxCursors[state.activeMailboxGroup];
-      const showMoreGroup = groupCursor !== undefined && groupCursor !== null;
-      loadMoreBtn.classList.toggle('hidden', !showMoreGroup);
-      if (showMoreGroup) {
-        const activeGroupObj = groups.find((g) => g.id === state.activeMailboxGroup);
-        const total = activeGroupObj?.totalCount || 0;
-        loadMoreBtn.textContent =
-          total > preFiltered.groupScoped.length
-            ? `加载更多（已加载 ${preFiltered.groupScoped.length} / 共 ${total} 封）`
-            : '加载更多';
-      }
-    } else {
-      const showMore = Boolean(state.inboxHasMore);
-      loadMoreBtn.classList.toggle('hidden', !showMore);
-      if (showMore) {
-        loadMoreBtn.textContent =
-          state.inboxTotalCount > allItems.length
-            ? `加载更多（已加载 ${allItems.length} / 共 ${state.inboxTotalCount} 封）`
-            : '加载更多';
-      }
-    }
-  }
+  renderInboxEmailCards(visible, inSpecificGroup);
+  renderLoadMoreButton({
+    inSpecificGroup,
+    groups,
+    groupScopedCount: preFiltered.groupScoped.length,
+    selectedIds,
+    allItemsCount: allItems.length,
+  });
 }
 
 function formatRefreshTime(ts) {
@@ -795,7 +990,8 @@ function renderAutoRefreshStatus() {
 function triggerAutoRefresh() {
   if (!state.settings || state.settings.autoRefreshEnabled === false) return;
   if (state.isFetchingInbox) return;
-  if (getEnabledMailAccounts().length === 0) return;
+  const { selectedAccounts } = getInboxSyncPartition();
+  if (selectedAccounts.length === 0) return;
   if (Date.now() - state.lastInboxRefreshAt < 30000) return;
   scanInboxList({ silent: true });
 }
@@ -895,17 +1091,23 @@ async function scanInboxList(options = {}) {
 
   const accounts = getEnabledMailAccounts();
   if (!accounts.length) {
-    state.inboxItems = [];
-    state.inboxAccountSummaries = [];
-    state.inboxCursors = {};
-    state.inboxHasMore = false;
-    state.inboxTotalCount = 0;
+    applyInboxSnapshot(createEmptyInboxSnapshot());
     state.activeMailboxGroup = null;
-    $('btnAiClassifyInbox').disabled = true;
+    await clearInboxCache().catch(() => {});
     renderInboxResults();
     if (!silent) {
       showToast('请先在设置中添加并启用至少一个邮箱账号');
       openSettingsDrawer();
+    }
+    return;
+  }
+
+  const { selectedAccounts, skippedAccounts, selectedIds } = getInboxSyncPartition(accounts);
+  if (!selectedAccounts.length) {
+    renderInboxResults();
+    renderAutoRefreshStatus();
+    if (!silent) {
+      showToast('当前未勾选任何要拉取的邮箱 API，已使用上次缓存结果');
     }
     return;
   }
@@ -919,6 +1121,7 @@ async function scanInboxList(options = {}) {
     const pageSize = Number(state.settings?.inboxPageSize) || 30;
     const res = await withSoftTimeout(
       fetchMultiAccountInbox(accounts, {
+        accountIds: selectedIds,
         limitPerAccount: pageSize,
         bridgeUrl: state.settings.mailApiBridgeUrl,
       }),
@@ -926,37 +1129,38 @@ async function scanInboxList(options = {}) {
       `拉取超时（${INBOX_SCAN_TIMEOUT_MS / 1000} 秒）：已停止本次同步，请检查网络，或把「每次拉取」调小后重试`
     );
 
-    if (accounts.length > 1) {
-      setProviderBadge('generic', `多邮箱 API (${res.accountSummaries.length}/${accounts.length})`);
-    } else if (res.accountSummaries[0]) {
-      setProviderBadge(res.accountSummaries[0].provider, res.accountSummaries[0].accountLabel);
-    }
+    const syncedAt = Date.now();
+    const merged = mergeInboxSyncResult({
+      previousSnapshot: getCurrentInboxSnapshot(),
+      fetchedResult: res,
+      selectedAccountIds: selectedIds,
+      enabledAccounts: accounts,
+      syncedAt,
+      classifyItem: classifyAndStampInboxItem,
+    });
 
-    state.inboxAccountSummaries = res.accountSummaries || [];
-    state.inboxCursors = res.nextCursors || {};
-    state.inboxHasMore = Boolean(res.hasMore);
-    state.inboxTotalCount = res.totalCount || 0;
+    applyInboxSnapshot(merged);
+    state.lastInboxRefreshAt = syncedAt;
     if (!silent) {
       state.inboxStatFilter = 'all';
       state.inboxFilter = 'all';
     }
-    state.inboxItems = (res.items || []).map((it) => {
-      const classified = classifyInboxItemLocally(it);
-      classified._archiveKey = getInboxArchiveKey(classified);
-      return classified;
-    });
-    state.lastInboxRefreshAt = Date.now();
-    $('btnAiClassifyInbox').disabled = state.inboxItems.length === 0;
+    await persistCurrentInboxSnapshot();
+
+    updateInboxProviderBadge(accounts, state.inboxAccountSummaries);
     renderInboxResults();
     renderAutoRefreshStatus();
 
     if (!silent) {
+      const fetchedAccCount = (res.accountSummaries || []).length;
       if (res.errors.length && state.inboxItems.length) {
-        showToast(`已拉取 ${state.inboxItems.length} 封邮件；${res.errors[0].accountLabel} 失败: ${res.errors[0].message}`);
+        showToast(`已同步 ${merged.freshCount} 封邮件；${res.errors[0].accountLabel} 失败: ${res.errors[0].message}`);
       } else if (res.errors.length) {
         showToast(`${res.errors[0].accountLabel}: ${res.errors[0].message}`);
+      } else if (skippedAccounts.length > 0) {
+        showToast(`已拉取 ${fetchedAccCount} 个邮箱（${merged.freshCount} 封），${skippedAccounts.length} 个未选邮箱使用上次缓存`);
       } else {
-        showToast(`已从 ${res.accountSummaries.length} 个邮箱拉取 ${state.inboxItems.length} 封邮件`);
+        showToast(`已从 ${fetchedAccCount} 个邮箱拉取 ${state.inboxItems.length} 封邮件`);
       }
 
       // An untrusted IMAP certificate needs a decision, not just a toast.
@@ -996,23 +1200,27 @@ async function scanInboxList(options = {}) {
 }
 
 async function loadMoreApiInbox() {
+  const accounts = getEnabledMailAccounts();
+  const { selectedIds } = getInboxSyncPartition(accounts);
   const inSpecificGroup = state.inboxViewMode === 'groups' && Boolean(state.activeMailboxGroup);
-  const cursorsToFetch = inSpecificGroup
-    ? { [state.activeMailboxGroup]: state.inboxCursors[state.activeMailboxGroup] }
-    : state.inboxCursors;
+  const cursorsToFetch = filterSelectableCursors(
+    state.inboxCursors,
+    selectedIds,
+    inSpecificGroup ? state.activeMailboxGroup : null
+  );
 
-  const hasCursor = Object.values(cursorsToFetch).some((c) => c !== undefined && c !== null);
-  if (!hasCursor) return;
+  const selectableAccountIds = Object.keys(cursorsToFetch);
+  if (!selectableAccountIds.length) return;
 
   const btn = $('btnLoadMoreInbox');
   btn.disabled = true;
   btn.textContent = '加载中...';
 
   try {
-    const accounts = getEnabledMailAccounts();
     const pageSize = Number(state.settings?.inboxPageSize) || 30;
     const res = await withSoftTimeout(
       fetchMultiAccountInbox(accounts, {
+        accountIds: selectableAccountIds,
         limitPerAccount: pageSize,
         cursorsByAccount: cursorsToFetch,
         bridgeUrl: state.settings.mailApiBridgeUrl,
@@ -1021,30 +1229,17 @@ async function loadMoreApiInbox() {
       `加载更多超时（${INBOX_SCAN_TIMEOUT_MS / 1000} 秒）：已停止本次请求，请稍后重试`
     );
 
-    const seenIds = new Set(state.inboxItems.map((i) => i.id));
-    const added = [];
-    for (const it of res.items || []) {
-      if (seenIds.has(it.id)) continue;
-      seenIds.add(it.id);
-      const classified = classifyInboxItemLocally(it);
-      classified._archiveKey = getInboxArchiveKey(classified);
-      added.push(classified);
-    }
+    const { snapshot, addedCount } = mergeInboxPageResult({
+      previousSnapshot: getCurrentInboxSnapshot(),
+      pageResult: res,
+      enabledAccounts: accounts,
+      classifyItem: classifyAndStampInboxItem,
+    });
 
-    state.inboxItems = [...state.inboxItems, ...added];
-    state.inboxCursors = { ...state.inboxCursors, ...(res.nextCursors || {}) };
-    state.inboxHasMore = Object.values(state.inboxCursors).some(
-      (c) => c !== undefined && c !== null
-    );
-
-    // Update per-account loaded count badges
-    for (const sum of res.accountSummaries || []) {
-      const existing = state.inboxAccountSummaries.find((s) => s.accountId === sum.accountId);
-      if (existing) existing.count += sum.count;
-    }
-
+    applyInboxSnapshot(snapshot);
+    await persistCurrentInboxSnapshot();
     renderInboxResults();
-    showToast(`已加载更多 ${added.length} 封邮件`);
+    showToast(`已加载更多 ${addedCount} 封邮件`);
   } catch (err) {
     showToast(`加载更多失败：${err.message}`);
   } finally {
@@ -1083,6 +1278,7 @@ async function runAiBatchClassify() {
       ...it,
       _archiveKey: it._archiveKey || getInboxArchiveKey(it),
     }));
+    await persistCurrentInboxSnapshot();
     renderInboxResults();
     showToast(
       state.settings?.engine === 'api' ? '已完成 AI 批量智能归类' : '已用本地引擎重新归类（配置 AI API 可启用大模型）'
@@ -1727,18 +1923,15 @@ function populatePresets() {
   ).join('');
 }
 
-function bindEvents() {
-  // Primary tabs
+function bindNavigationAndHeaderEvents() {
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
 
-  // Organizer subtabs
   document.querySelectorAll('.subtab-btn').forEach((btn) => {
     btn.addEventListener('click', () => switchSubtab(btn.dataset.subtab));
   });
 
-  // Header controls
   $('btnRefreshEmail').addEventListener('click', () => {
     switchTab('organizer');
     switchSubtab('inbox');
@@ -1761,8 +1954,9 @@ function bindEvents() {
   $('btnOpenSettings').addEventListener('click', openSettingsDrawer);
   $('btnCloseSettings').addEventListener('click', closeSettingsDrawer);
   $('drawerBackdrop').addEventListener('click', closeSettingsDrawer);
+}
 
-  // Summary mode pills
+function bindSummaryEvents() {
   $('summaryModePills').addEventListener('click', (e) => {
     const pill = e.target.closest('.pill');
     if (!pill) return;
@@ -1775,7 +1969,6 @@ function bindEvents() {
 
   $('btnSummarize').addEventListener('click', generateSummary);
 
-  // Archive current email
   $('btnArchiveEmail').addEventListener('click', async () => {
     if (!state.email) return;
     if (isEmailArchived(state.email.emailKey)) {
@@ -1799,7 +1992,6 @@ function bindEvents() {
     }
   });
 
-  // Server-side archive (API mode)
   $('btnServerArchive').addEventListener('click', async () => {
     if (!state.email || state.email.source !== 'api') return;
     const account =
@@ -1815,6 +2007,7 @@ function bindEvents() {
       state.inboxItems = state.inboxItems.filter(
         (it) => it.id !== state.email.id && it.rawId !== state.email.id
       );
+      await persistCurrentInboxSnapshot();
       renderInboxResults();
       showToast('已在邮箱服务器上归档此邮件');
     } catch (err) {
@@ -1825,7 +2018,6 @@ function bindEvents() {
     }
   });
 
-  // Copy summary
   $('btnCopySummary').addEventListener('click', () => {
     if (!state.email || !state.summary) return;
     const text = [
@@ -1839,7 +2031,6 @@ function bindEvents() {
     copyToClipboard(text, '已复制总结内容');
   });
 
-  // Summary todo checkbox toggle
   $('summaryResult').addEventListener('change', async (e) => {
     const chk = e.target.closest('.summary-todo-chk');
     if (!chk || !state.summary) return;
@@ -1853,7 +2044,6 @@ function bindEvents() {
     }
   });
 
-  // Q&A
   $('quickAskRow').addEventListener('click', (e) => {
     const chip = e.target.closest('.chip-btn');
     if (!chip) return;
@@ -1873,8 +2063,9 @@ function bindEvents() {
     state.qaHistory = [];
     renderQaHistory();
   });
+}
 
-  // Reader Mode controls
+function bindReaderEvents() {
   $('btnFontDec').addEventListener('click', async () => {
     const next = Math.max(12, (state.settings.readerFontSize || 15) - 1);
     state.settings = await saveSettings({ readerFontSize: next });
@@ -1915,11 +2106,7 @@ function bindEvents() {
     const href = link.getAttribute('href') || '';
     if (/^https?:\/\//i.test(href)) {
       e.preventDefault();
-      if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
-        chrome.tabs.create({ url: href });
-      } else {
-        window.open(href, '_blank', 'noopener,noreferrer');
-      }
+      openExternalUrl(href);
     }
   });
 
@@ -1978,8 +2165,9 @@ function bindEvents() {
   $('btnCloseTranslation').addEventListener('click', () => {
     $('readerTranslationBox').classList.add('hidden');
   });
+}
 
-  // Organizer: Inbox Scan, Page Size, Load More, Account Filter, Category Filter & Archive actions
+function bindInboxEvents() {
   $('btnScanInbox').addEventListener('click', scanInboxList);
   $('btnLoadMoreInbox').addEventListener('click', loadMoreApiInbox);
   $('selInboxPageSize').addEventListener('change', async (e) => {
@@ -1999,6 +2187,42 @@ function bindEvents() {
     }
     state.inboxStatFilter = 'all';
     state.inboxFilter = 'all';
+    renderInboxResults();
+  });
+
+  $('inboxSyncAccountsBar').addEventListener('click', async (e) => {
+    const enabledAccounts = getEnabledMailAccounts();
+    if (!enabledAccounts.length) return;
+
+    const actionBtn = e.target.closest('[data-sync-action]');
+    if (actionBtn) {
+      const action = actionBtn.dataset.syncAction;
+      const nextExcluded =
+        action === 'clear-all' ? enabledAccounts.map((acc) => String(acc.id)) : [];
+      state.settings = await saveSettings({ excludedSyncAccountIds: nextExcluded });
+      renderInboxResults();
+      showToast(
+        action === 'clear-all'
+          ? '已取消全部勾选，拉取时将保留上次缓存'
+          : '已全选所有已启用邮箱 API'
+      );
+      return;
+    }
+
+    const chip = e.target.closest('.sync-account-chip[data-sync-acc-id]');
+    if (!chip) return;
+    const accId = String(chip.dataset.syncAccId || '');
+    if (!accId) return;
+
+    const { excludedIds } = getInboxSyncPartition(enabledAccounts);
+    const nextSet = new Set(excludedIds);
+    if (nextSet.has(accId)) {
+      nextSet.delete(accId);
+    } else {
+      nextSet.add(accId);
+    }
+    const normalized = normalizeExcludedSyncAccountIds(Array.from(nextSet), enabledAccounts);
+    state.settings = await saveSettings({ excludedSyncAccountIds: normalized });
     renderInboxResults();
   });
 
@@ -2069,6 +2293,7 @@ function bindEvents() {
       renderInboxResults();
       return;
     }
+
     const saveBtn = e.target.closest('.save-inbox-btn');
     if (saveBtn) {
       e.stopPropagation();
@@ -2124,8 +2349,9 @@ function bindEvents() {
       }
     }
   });
+}
 
-  // Organizer: Archive filters & actions
+function bindArchiveAndTodoEvents() {
   $('archiveSearch').addEventListener('input', renderArchiveList);
   $('archiveCategoryFilter').addEventListener('change', renderArchiveList);
   $('archivePriorityFilter').addEventListener('change', renderArchiveList);
@@ -2159,15 +2385,15 @@ function bindEvents() {
     showToast('已导出 JSON');
   });
 
-  // Aggregated Todos toggle
   $('allTodosList').addEventListener('change', async (e) => {
     const chk = e.target.closest('.agg-todo-chk');
     if (!chk) return;
     await toggleTodoInArchive(chk.dataset.emailId, Number(chk.dataset.todoIdx));
     await refreshArchiveState();
   });
+}
 
-  // Settings Drawer: Multi-Account & Bridge events
+function bindSettingsAndOAuthEvents() {
   $('btnCheckBridge').addEventListener('click', refreshBridgeHealthUI);
   $('btnCopyExtId').addEventListener('click', () => {
     const id = typeof chrome !== 'undefined' ? chrome.runtime?.id : '';
@@ -2218,14 +2444,7 @@ function bindEvents() {
 
   $('mailApiQuickLinks').addEventListener('click', (e) => {
     const btn = e.target.closest('.mail-api-link-btn');
-    if (!btn) return;
-    const url = btn.dataset.url;
-    if (!url) return;
-    if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
-      chrome.tabs.create({ url });
-    } else {
-      window.open(url, '_blank', 'noopener,noreferrer');
-    }
+    if (btn?.dataset.url) openExternalUrl(btn.dataset.url);
   });
 
   $('btnTestMailApi').addEventListener('click', async () => {
@@ -2266,7 +2485,7 @@ function bindEvents() {
     if (event.target?.id === 'certTrustDialog') closeCertTrustDialog();
   });
 
-  // Settings Drawer: one-click OAuth authorization
+  // One-click OAuth authorization
   $('btnCopyRedirectUri').addEventListener('click', () => {
     const uri = getExtensionRedirectUrl();
     if (!uri) {
@@ -2296,11 +2515,7 @@ function bindEvents() {
     const preset = getMailApiPreset($('selMailApiProvider').value);
     const oauthProvider = getOAuthProviderForPreset(preset);
     const target = OAUTH_CONSOLE_LINKS[oauthProvider] || OAUTH_CONSOLE_LINKS.microsoft;
-    if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
-      chrome.tabs.create({ url: target.url });
-    } else {
-      window.open(target.url, '_blank', 'noopener,noreferrer');
-    }
+    openExternalUrl(target.url);
   });
 
   $('btnOauthSignIn').addEventListener('click', async () => {
@@ -2388,7 +2603,7 @@ function bindEvents() {
     showToast('已清除本机保存的授权信息');
   });
 
-  // Settings Drawer: AI engine events
+  // AI engine & refresh interval settings
   document.querySelectorAll('input[name="engine"]').forEach((r) => {
     r.addEventListener('change', () => {
       $('apiConfigFields').classList.toggle('hidden', r.value !== 'api' || !r.checked);
@@ -2453,9 +2668,14 @@ function bindEvents() {
     const autoRefreshMinutes = normalizeRefreshIntervalMinutes(rawMinutes);
     const wasClamped =
       autoRefreshEnabled && (!Number.isFinite(rawMinutes) || rawMinutes < MIN_AUTO_REFRESH_MINUTES);
+    const excludedSyncAccountIds = normalizeExcludedSyncAccountIds(
+      state.settings?.excludedSyncAccountIds || [],
+      state.draftAccounts
+    );
 
     state.settings = await saveSettings({
       mailAccounts: state.draftAccounts,
+      excludedSyncAccountIds,
       mailApiEmail: firstAcc?.email || '',
       mailApiPassword: firstAcc?.password || '',
       mailApiAccessToken: firstAcc?.accessToken || '',
@@ -2473,6 +2693,14 @@ function bindEvents() {
       autoRefreshEnabled,
       autoRefreshMinutes,
     });
+
+    const pruned = pruneInboxSnapshotForAccounts(
+      getCurrentInboxSnapshot(),
+      getEnabledMailAccounts()
+    );
+    applyInboxSnapshot(pruned);
+    await persistCurrentInboxSnapshot();
+
     renderEngineAndSourceTags();
     scheduleAutoRefresh();
     closeSettingsDrawer();
@@ -2493,7 +2721,9 @@ function bindEvents() {
     await refreshArchiveState();
     showToast('已清空归档库');
   });
+}
 
+function bindRuntimeMessageEvents() {
   if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
     chrome.runtime.onMessage.addListener((msg) => {
       if (msg?.type === 'AUTO_REFRESH_INBOX') {
@@ -2516,6 +2746,16 @@ function bindEvents() {
   }
 }
 
+function bindEvents() {
+  bindNavigationAndHeaderEvents();
+  bindSummaryEvents();
+  bindReaderEvents();
+  bindInboxEvents();
+  bindArchiveAndTodoEvents();
+  bindSettingsAndOAuthEvents();
+  bindRuntimeMessageEvents();
+}
+
 async function init() {
   state.settings = await getSettings();
   applyAppTheme(state.settings.theme);
@@ -2527,9 +2767,21 @@ async function init() {
   await refreshArchiveState();
   await loadOAuthTokens();
 
+  const enabledAccounts = getEnabledMailAccounts();
+  const cachedInbox = await getInboxCache();
+  const prunedCache = pruneInboxSnapshotForAccounts(cachedInbox, enabledAccounts);
+  if (prunedCache.items.length > 0 || prunedCache.accountSummaries.length > 0) {
+    applyInboxSnapshot(prunedCache);
+    state.lastInboxRefreshAt = prunedCache.updatedAt || 0;
+    updateInboxProviderBadge(enabledAccounts, prunedCache.accountSummaries);
+    renderAutoRefreshStatus();
+  }
+
   switchTab('organizer');
   switchSubtab('inbox');
-  if (getEnabledMailAccounts().length > 0) {
+
+  const { selectedAccounts } = getInboxSyncPartition(enabledAccounts);
+  if (selectedAccounts.length > 0) {
     await scanInboxList();
   } else {
     renderInboxResults();
