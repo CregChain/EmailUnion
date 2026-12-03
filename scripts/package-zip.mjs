@@ -206,7 +206,7 @@ export function collectFullPackageEntries(baseDir = rootDir) {
 
 export function runPack(baseDir = rootDir) {
   const manifest = JSON.parse(fs.readFileSync(path.join(baseDir, 'manifest.json'), 'utf8'));
-  const version = manifest.version || '1.0.0';
+  const version = manifest.version || '1.0.8';
   const distDir = path.join(baseDir, 'dist');
   fs.mkdirSync(distDir, { recursive: true });
 
@@ -217,7 +217,7 @@ export function runPack(baseDir = rootDir) {
 
   const chromeEntries = collectChromeExtensionEntries(baseDir);
   const chromeZipBuf = buildZipBuffer(chromeEntries);
-  const chromeZipPath = path.join(distDir, `maillens-chrome-v${version}.zip`);
+  const chromeZipPath = path.join(distDir, `emailunion-chrome-v${version}.zip`);
   fs.writeFileSync(chromeZipPath, chromeZipBuf);
 
   const fullEntries = collectFullPackageEntries(baseDir);

@@ -1,6 +1,6 @@
 {
-  "name": "maillens-ai-sidebar",
-  "version": "1.0.0",
+  "name": "emailunion-ai-sidebar",
+  "version": "1.0.8",
   "description": "邮简 AI - Chromium 智能邮件总结、原文阅读与整理侧边栏扩展（兼容 QQ、163、Outlook、Gmail 等主流邮箱）",
   "type": "module",
   "private": true,

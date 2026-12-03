@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "邮简 AI - 智能邮件总结与整理侧边栏",
   "short_name": "邮简 AI",
-  "version": "1.0.0",
+  "version": "1.0.8",
   "description": "支持多账号邮箱 API 直连（QQ邮箱、163/126邮箱、Outlook、Gmail、企业邮 IMAP/REST API）的 Chromium 侧边栏：AI 智能总结、待办提取、沉浸式阅读与收件箱整理归档。",
   "permissions": [
     "sidePanel",

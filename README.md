@@ -1,4 +1,4 @@
-# 邮简 AI（MailLens AI）
+# 邮简 AI（EmailUnion）
 
 > 一个侧栏，读遍 QQ / 163 / 126 / 腾讯企业邮 / Gmail / Outlook —— 多邮箱 API 直连、收件箱分组整理、安全排版阅读与 AI 智能总结。
 
@@ -100,8 +100,8 @@ npm run pack
 
 | 产物文件 | 包含内容 | 适用人群 |
 |---|---|---|
-| `dist/maillens-chrome-v1.0.0.zip` | 仅扩展运行必需文件（`manifest.json`、`assets/`、`src/`），全英文路径 | 仅接入 Gmail / Outlook 或不希望压缩包内含中文文件名的用户 |
-| `dist/邮简AI-完整版-含IMAP托管服务-v1.0.0.zip` | 扩展文件 + `server/` + `scripts/native-host-setup.mjs` + 启停 `.bat` + `README.md` + `package.json` | 需要同时使用 QQ / 163 / 126 / 企业邮等 IMAP 邮箱的用户 |
+| `dist/emailunion-chrome-v1.0.8.zip` | 仅扩展运行必需文件（`manifest.json`、`assets/`、`src/`），全英文路径 | 仅接入 Gmail / Outlook 或不希望压缩包内含中文文件名的用户 |
+| `dist/邮简AI-完整版-含IMAP托管服务-v1.0.8.zip` | 扩展文件 + `server/` + `scripts/native-host-setup.mjs` + 启停 `.bat` + `README.md` + `package.json` | 需要同时使用 QQ / 163 / 126 / 企业邮等 IMAP 邮箱的用户 |
 
 解压后同样在浏览器中通过「加载已解压的扩展程序」选中解压后的根目录即可使用。
 
@@ -308,7 +308,7 @@ npm run pack
 
 ## 许可证
 
-本项目采用自定义的 **邮简 AI（MailLens AI）源码可见许可协议 v1.0**（非 OSI 定义的开源许可证），完整条款请参阅 [LICENSE](LICENSE)。
+本项目采用自定义的 **邮简 AI（EmailUnion）源码可见许可协议 v1.0**（非 OSI 定义的开源许可证），完整条款请参阅 [LICENSE](LICENSE)。
 
 - **允许**：非商业目的的获取、阅读、本地运行、修改与非商业再分发。
 - **要求**：二次分发或其衍生作品必须继续完整适用本协议、在显著位置保留原始作者（Copyright © 2026 CregChain）与仓库署名，并公开完整对应的源代码。

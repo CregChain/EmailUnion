@@ -56,7 +56,7 @@ export function createBridgeServer() {
     const urlPath = (req.url || '/').split('?')[0];
 
     if (req.method === 'GET' && urlPath === '/api/health') {
-      sendJson(res, 200, { ok: true, service: 'maillens-imap-bridge', version: '1.0.0' });
+      sendJson(res, 200, { ok: true, service: 'maillens-imap-bridge', version: '1.0.8' });
       return;
     }
 

@@ -769,7 +769,7 @@ export async function checkBridgeHealth(
       return {
         running: true,
         mode: 'native',
-        version: nativeRes.version || '1.0.0',
+        version: nativeRes.version || '1.0.8',
       };
     }
   }

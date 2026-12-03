@@ -31,7 +31,7 @@ async function handleAction(action, payload = {}) {
   };
 
   if (action === 'health') {
-    return { ok: true, mode: 'native', version: '1.0.0' };
+    return { ok: true, mode: 'native', version: '1.0.8' };
   }
   if (action === 'oauth_token') {
     // Token redemption is performed here (Node) so the request carries no Origin header,

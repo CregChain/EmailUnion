@@ -241,7 +241,7 @@ class ImapConnection {
 
     // NetEase 163/126/Yeah requires RFC 2971 ID command before SELECT
     try {
-      await this.command('ID ("name" "MailLens" "version" "1.0.0" "vendor" "MailLens")');
+      await this.command('ID ("name" "EmailUnion" "version" "1.0.8" "vendor" "EmailUnion")');
     } catch {
       // Ignore on servers that do not implement RFC 2971 ID
     }
