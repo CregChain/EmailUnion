@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>邮简 AI - 智能邮件整理侧边栏</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header -->
+    <header class="top-header">
+      <div class="brand">
+        <img src="../../assets/icon48.png" alt="邮简 AI" class="brand-logo" />
+        <div class="brand-info">
+          <div class="brand-title">邮简 AI</div>
+          <div id="providerBadge" class="provider-badge" data-provider="generic">邮箱 API</div>
+          <span id="sourceModeBadge" class="source-badge is-api">API 直连</span>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="btnRefreshEmail" class="icon-btn" title="刷新当前邮件或收件箱" aria-label="刷新当前邮件或收件箱">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+        </button>
+        <button id="btnToggleTheme" class="icon-btn" title="切换明暗主题" aria-label="切换明暗主题">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3v18a9 9 0 0 0 0-18Z" fill="currentColor" stroke="none"/></svg>
+        </button>
+        <button id="btnOpenSettings" class="icon-btn" title="AI 与邮箱 API 设置" aria-label="AI 与邮箱 API 设置">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Primary Tab Navigation -->
+    <nav class="tab-nav" role="tablist">
+      <button class="tab-btn active" data-tab="organizer" role="tab" aria-selected="true">邮件整理</button>
+      <button class="tab-btn" data-tab="reader" role="tab" aria-selected="false">原文阅读</button>
+      <button class="tab-btn" data-tab="summary" role="tab" aria-selected="false">智能总结</button>
+    </nav>
+
+    <!-- Main Scrollable Content -->
+    <main class="main-content">
+      <!-- Empty / Notice Banner -->
+      <section id="emptyState" class="card empty-state hidden">
+        <div class="empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><polyline points="3 7 12 13 21 7"/></svg>
+        </div>
+        <h2 id="emptyTitle" class="empty-title">请选择一封邮件</h2>
+        <p id="emptyDesc" class="empty-desc">
+          在「邮件整理」中拉取已接入邮箱的收件箱，点击任意邮件即可生成 AI 总结与原文阅读。
+        </p>
+        <div class="empty-actions">
+          <button id="btnGoInboxScan" class="btn btn-primary">前往拉取 API 收件箱</button>
+          <button id="btnQuickApiMode" class="btn btn-outline">配置邮箱账号</button>
+        </div>
+      </section>
+
+      <!-- TAB 1: SUMMARY -->
+      <section id="tabSummary" class="tab-panel">
+        <!-- Email Metadata Card -->
+        <div id="emailMetaCard" class="card meta-card hidden">
+          <div class="meta-top-row">
+            <h1 id="metaSubject" class="meta-subject"></h1>
+            <div class="meta-btn-group">
+              <button id="btnServerArchive" class="btn btn-xs btn-secondary hidden" title="将此邮件在邮箱服务器上归档">邮箱归档</button>
+              <button id="btnArchiveEmail" class="btn btn-xs btn-outline" title="收藏整理到归档库">归档</button>
+            </div>
+          </div>
+          <div class="meta-details">
+            <span id="metaSender" class="meta-chip"></span>
+            <span id="metaDate" class="meta-chip"></span>
+            <span id="metaStats" class="meta-chip"></span>
+          </div>
+          <div id="metaAttachments" class="meta-attachments hidden"></div>
+        </div>
+
+        <!-- Mode & Action Bar -->
+        <div id="summaryControls" class="card controls-card hidden">
+          <div class="mode-pills" id="summaryModePills">
+            <button class="pill active" data-mode="brief">精简速览</button>
+            <button class="pill" data-mode="detailed">深度拆解</button>
+            <button class="pill" data-mode="translate">中英互译</button>
+            <button class="pill" data-mode="todos">待办提取</button>
+          </div>
+          <div class="action-row">
+            <button id="btnSummarize" class="btn btn-primary btn-block">生成智能总结</button>
+            <span id="engineStatusTag" class="engine-tag">本地引擎</span>
+          </div>
+        </div>
+
+        <!-- Streaming Preview -->
+        <div id="streamPreviewCard" class="card stream-card hidden">
+          <div class="stream-header">
+            <span class="pulse-dot"></span>
+            <span>AI 正在实时生成中...</span>
+          </div>
+          <pre id="streamPreviewText" class="stream-text"></pre>
+        </div>
+
+        <!-- Structured Summary Output -->
+        <div id="summaryResult" class="summary-result hidden">
+          <div class="card">
+            <div class="card-header-row">
+              <span class="card-title">核心要点</span>
+              <div class="badge-group">
+                <span id="resCategoryBadge" class="cat-badge"></span>
+                <span id="resPriorityBadge" class="prio-badge"></span>
+                <button id="btnCopySummary" class="btn btn-xs btn-ghost">复制总结</button>
+              </div>
+            </div>
+            <ul id="resKeyPoints" class="bullet-list"></ul>
+          </div>
+
+          <div class="card">
+            <div class="card-header-row">
+              <span class="card-title">待办与截止时间</span>
+              <span id="resTodoCount" class="muted-count"></span>
+            </div>
+            <div id="resTodos" class="todo-list"></div>
+          </div>
+        </div>
+
+        <!-- Email Q&A Section -->
+        <div id="qaCard" class="card qa-card hidden">
+          <div class="card-header-row">
+            <span class="card-title">针对此邮件追问</span>
+            <button id="btnClearQa" class="btn btn-xs btn-ghost">清空</button>
+          </div>
+          <div class="quick-ask-row" id="quickAskRow">
+            <button class="chip-btn" data-q="请提取这封邮件里的所有关键日期和截止时间">关键日期</button>
+            <button class="chip-btn" data-q="请帮我起草一封得体、简短的中文回复">起草回复</button>
+            <button class="chip-btn" data-q="这封邮件中是否有隐藏风险或需要特别注意的条款？">核查风险</button>
+          </div>
+          <div id="qaMessages" class="qa-messages"></div>
+          <form id="qaForm" class="qa-form">
+            <input id="qaInput" type="text" class="input" placeholder="输入关于本邮件的问题..." autocomplete="off" />
+            <button type="submit" id="btnQaSend" class="btn btn-primary">发送</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- TAB 2: READER MODE -->
+      <section id="tabReader" class="tab-panel">
+        <div id="readerToolbar" class="card reader-toolbar hidden">
+          <div class="toolbar-group">
+            <button id="btnFontDec" class="btn btn-xs btn-outline" title="缩小字号">A-</button>
+            <span id="readerFontLabel" class="font-label">15px</span>
+            <button id="btnFontInc" class="btn btn-xs btn-outline" title="放大字号">A+</button>
+          </div>
+          <div class="toolbar-group">
+            <button class="theme-dot active" data-rtheme="default" title="纯净白">白</button>
+            <button class="theme-dot sepia" data-rtheme="sepia" title="护眼米黄">黄</button>
+            <button class="theme-dot dark" data-rtheme="dark" title="夜间深色">夜</button>
+          </div>
+          <div class="toolbar-toggles">
+            <label class="toggle-chip">
+              <input type="checkbox" id="chkStripQuotes" checked />
+              <span>去引用</span>
+            </label>
+            <label class="toggle-chip">
+              <input type="checkbox" id="chkShowImages" checked />
+              <span>显示图片</span>
+            </label>
+            <label class="toggle-chip">
+              <input type="checkbox" id="chkHighlight" checked />
+              <span>高亮重点</span>
+            </label>
+          </div>
+          <div class="toolbar-actions">
+            <button id="btnTranslateReader" class="btn btn-xs btn-secondary">翻译正文</button>
+            <button id="btnCopyReader" class="btn btn-xs btn-outline">复制</button>
+          </div>
+        </div>
+
+        <article id="readerCanvas" class="card reader-canvas hidden" data-reader-theme="default">
+          <h2 id="readerSubject" class="reader-subject"></h2>
+          <div id="readerMeta" class="reader-meta"></div>
+          <div id="readerTranslationBox" class="reader-translation hidden">
+            <div class="translation-header">
+              <span>正文翻译</span>
+              <button id="btnCloseTranslation" class="btn btn-xs btn-ghost">收起</button>
+            </div>
+            <div id="readerTranslationBody" class="translation-body"></div>
+          </div>
+          <div id="readerBody" class="reader-body"></div>
+        </article>
+      </section>
+
+      <!-- TAB 3: ORGANIZER -->
+      <section id="tabOrganizer" class="tab-panel active">
+        <div class="subtab-bar">
+          <button id="subtabBtnInbox" class="subtab-btn active" data-subtab="inbox">收件箱</button>
+          <button id="subtabBtnArchive" class="subtab-btn" data-subtab="archive">整理归档库 (0)</button>
+          <button id="subtabBtnTodos" class="subtab-btn" data-subtab="todos">全部待办 (0)</button>
+        </div>
+
+        <!-- Subtab A: API Inbox -->
+        <div id="subtabInbox" class="subtab-panel active">
+          <div class="card organizer-bar">
+            <div class="bar-actions">
+              <button id="btnScanInbox" class="btn btn-primary">拉取 API 收件箱</button>
+              <select id="selInboxPageSize" class="select-sm page-size-select" title="每次拉取数量">
+                <option value="30">每次 30 封</option>
+                <option value="50">每次 50 封</option>
+                <option value="100">每次 100 封</option>
+              </select>
+              <button id="btnAiClassifyInbox" class="btn btn-secondary" disabled>AI 批量归类</button>
+            </div>
+            <div id="inboxViewModeBar" class="view-mode-bar">
+              <button type="button" class="view-mode-btn active" data-view="overview">总览</button>
+              <button type="button" class="view-mode-btn" data-view="groups">邮箱分组</button>
+            </div>
+            <div id="inboxRefreshMeta" class="refresh-meta-row">
+              <span id="inboxAutoRefreshText" class="muted-hint">自动拉取：每 15 分钟</span>
+              <button id="btnEditRefreshInterval" type="button" class="btn btn-xs btn-ghost">设置间隔</button>
+            </div>
+            <div id="inboxGroupNav" class="group-nav-bar hidden"></div>
+            <div id="inboxStats" class="stats-row hidden"></div>
+            <div id="inboxCategoryFilter" class="filter-pills hidden"></div>
+          </div>
+          <div id="inboxList" class="card-list">
+            <div class="card muted-empty">点击「拉取 API 收件箱」同步已接入邮箱的最新邮件（可在右上角设置中添加多个邮箱账号）。</div>
+          </div>
+          <button id="btnLoadMoreInbox" type="button" class="btn btn-outline btn-block hidden">加载更多</button>
+        </div>
+
+        <!-- Subtab B: Saved Archive -->
+        <div id="subtabArchive" class="subtab-panel">
+          <div class="card organizer-bar">
+            <div class="search-row">
+              <input id="archiveSearch" type="search" class="input" placeholder="搜索归档邮件主题、发件人、摘要或备注..." />
+            </div>
+            <div class="filter-row">
+              <select id="archiveCategoryFilter" class="select-sm"></select>
+              <select id="archivePriorityFilter" class="select-sm">
+                <option value="all">全部优先级</option>
+                <option value="urgent">紧急</option>
+                <option value="high">重要</option>
+                <option value="normal">普通</option>
+                <option value="low">低优先</option>
+              </select>
+            </div>
+            <div class="export-row">
+              <button id="btnExportArchiveJson" class="btn btn-xs btn-outline">导出 JSON</button>
+            </div>
+          </div>
+          <div id="archiveList" class="card-list"></div>
+        </div>
+
+        <!-- Subtab C: Aggregated Todos -->
+        <div id="subtabTodos" class="subtab-panel">
+          <div class="card organizer-bar">
+            <div class="card-header-row">
+              <span class="card-title">跨邮件汇总待办清单</span>
+              <span id="allTodosStats" class="muted-count">0 项未完成</span>
+            </div>
+          </div>
+          <div id="allTodosList" class="card-list"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Settings Slide-over Drawer -->
+    <aside id="settingsDrawer" class="drawer hidden" aria-label="设置">
+      <div class="drawer-backdrop" id="drawerBackdrop"></div>
+      <div class="drawer-panel">
+        <div class="drawer-header">
+          <h2>邮简 AI 设置</h2>
+          <button id="btnCloseSettings" class="icon-btn" title="关闭" aria-label="关闭">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+        <div class="drawer-body">
+          <div id="mailApiFields" class="api-fields">
+            <div id="bridgeStatusCard" class="bridge-status-card hidden">
+              <div class="bridge-status-top">
+                <span class="bridge-status-label">
+                  <span id="bridgeStatusDot" class="status-dot off"></span>
+                  <span id="bridgeHealthText">本地 IMAP 托管服务：未检测</span>
+                </span>
+                <button id="btnCheckBridge" type="button" class="btn btn-xs btn-outline">检测状态</button>
+              </div>
+              <small id="bridgeHintText" class="field-hint">
+                仅 QQ / 163 / 126 / 企业邮等 IMAP 邮箱需要此服务，Gmail 与 Outlook 无需安装。使用前双击「一键开启浏览器托管服务.bat」完成一次绑定，之后随浏览器自动启停。
+              </small>
+              <div class="bridge-status-top">
+                <small id="extensionIdText" class="field-hint"></small>
+                <button id="btnCopyExtId" type="button" class="btn btn-xs btn-ghost">复制扩展 ID</button>
+              </div>
+            </div>
+
+            <div class="accounts-header-row">
+              <span class="form-label">已接入邮箱账号</span>
+              <button id="btnAddMailAccount" type="button" class="btn btn-xs btn-secondary">+ 添加邮箱账号</button>
+            </div>
+            <div id="mailAccountList" class="account-list"></div>
+
+            <div id="oauthAppConfig" class="oauth-app-config hidden">
+              <div class="accounts-header-row">
+                <span id="oauthAppConfigTitle" class="form-label">OAuth 应用配置</span>
+                <button id="btnCopyRedirectUri" type="button" class="btn btn-xs btn-ghost">复制重定向 URI</button>
+              </div>
+
+              <div id="outlookOauthFields" class="api-fields hidden">
+                <div class="two-col">
+                  <div class="form-group">
+                    <label class="form-label" for="inpOutlookClientId">Azure 客户端 ID</label>
+                    <input id="inpOutlookClientId" type="text" class="input" placeholder="应用程序客户端 ID" autocomplete="off" />
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label" for="selOutlookTenant">账号类型</label>
+                    <select id="selOutlookTenant" class="input"></select>
+                  </div>
+                </div>
+              </div>
+
+              <div id="gmailOauthFields" class="api-fields hidden">
+                <div class="form-group">
+                  <label class="form-label" for="inpGmailClientId">Google OAuth 客户端 ID</label>
+                  <input id="inpGmailClientId" type="text" class="input" placeholder="xxxxxxxx.apps.googleusercontent.com" autocomplete="off" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="inpGmailClientSecret">Google 客户端密钥</label>
+                  <input id="inpGmailClientSecret" type="password" class="input" placeholder="Web 应用类型的客户端需要填写" autocomplete="off" />
+                </div>
+              </div>
+
+              <div class="redirect-uri-row">
+                <span id="oauthRedirectLabel" class="field-hint">重定向 URI，需在 OAuth 应用中登记</span>
+                <code id="redirectUriText">检测中...</code>
+              </div>
+              <small id="oauthTransportText" class="field-hint">令牌兑换通道：检测中...</small>
+              <details id="oauthHelpBox" class="oauth-help" open>
+                <summary>首次使用：配置步骤与常见坑</summary>
+                <ol id="oauthAppSteps" class="oauth-steps"></ol>
+                <ul id="oauthAppPitfalls" class="oauth-pitfalls"></ul>
+              </details>
+              <div class="quick-link-row">
+                <button id="btnOpenOAuthConsole" type="button" class="btn btn-xs btn-outline">前往应用注册</button>
+              </div>
+            </div>
+
+            <div id="mailAccountForm" class="account-editor hidden">
+              <div class="form-group">
+                <label class="form-label" for="inpAccountLabel">账号备注名称</label>
+                <input id="inpAccountLabel" type="text" class="input" placeholder="如：个人 QQ邮箱 / 工作 163" />
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="selMailApiProvider">邮箱 API 类型</label>
+                <select id="selMailApiProvider" class="input"></select>
+                <small id="mailApiHint" class="field-hint"></small>
+                <div id="mailApiQuickLinks" class="quick-link-row"></div>
+              </div>
+
+              <div id="imapConfigGroup" class="api-fields">
+                <div class="two-col">
+                  <div class="form-group">
+                    <label class="form-label" for="inpImapHost">IMAP 服务器</label>
+                    <input id="inpImapHost" type="text" class="input" placeholder="imap.qq.com" />
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label" for="inpImapPort">端口</label>
+                    <input id="inpImapPort" type="number" class="input" placeholder="993" />
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="inpMailEmail">邮箱账号</label>
+                  <input id="inpMailEmail" type="email" class="input" placeholder="name@qq.com" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="inpMailPassword">IMAP 授权码 / 专用密码</label>
+                  <input id="inpMailPassword" type="password" class="input" placeholder="非邮箱登录密码，请填写 IMAP 授权码" autocomplete="off" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="inpBridgeUrl">本地 IMAP 桥接地址</label>
+                  <input id="inpBridgeUrl" type="url" class="input" placeholder="http://127.0.0.1:19527" />
+                </div>
+                <div class="switch-row cert-trust-row">
+                  <span>信任无效 / 自签名证书</span>
+                  <input id="chkAllowInvalidCert" type="checkbox" />
+                </div>
+                <small class="field-hint">
+                  仅当该服务器的证书确实属于你的邮箱服务商、或你自建的 IMAP 服务时才开启。开启后连接仍然加密，但无法验证服务器身份（存在中间人风险），可随时关闭。
+                </small>
+              </div>
+
+              <div id="oauthConfigGroup" class="api-fields hidden">
+                <div class="oauth-card">
+                  <div class="accounts-header-row">
+                    <span class="form-label">账号授权</span>
+                    <span id="oauthAccountStatus" class="oauth-status-text">尚未授权</span>
+                  </div>
+                  <div class="oauth-actions">
+                    <button id="btnOauthSignIn" type="button" class="btn btn-xs btn-primary">一键获取 Access Token</button>
+                    <button id="btnOauthRefresh" type="button" class="btn btn-xs btn-outline">刷新 Token</button>
+                    <button id="btnOauthSignOut" type="button" class="btn btn-xs btn-ghost">清除授权</button>
+                  </div>
+                  <small id="oauthCardHint" class="field-hint">通过 Microsoft 官方登录页完成授权，Token 仅保存在本机浏览器，过期自动续期。</small>
+                  <small id="oauthDiagnostic" class="field-hint oauth-diagnostic hidden"></small>
+                  <button id="btnCopyOAuthDiagnostic" type="button" class="btn btn-xs btn-ghost hidden">复制诊断信息</button>
+                </div>
+                <details class="oauth-manual">
+                  <summary>手动粘贴 Access Token</summary>
+                  <div class="form-group">
+                    <label class="form-label" for="inpMailAccessToken">OAuth2 Access Token</label>
+                    <input id="inpMailAccessToken" type="password" class="input" placeholder="Bearer Access Token..." autocomplete="off" />
+                  </div>
+                </details>
+              </div>
+
+              <div class="test-row">
+                <button id="btnTestMailApi" type="button" class="btn btn-xs btn-secondary">测试连接</button>
+                <button id="btnSaveAccount" type="button" class="btn btn-xs btn-primary">保存此账号</button>
+                <button id="btnCancelAccount" type="button" class="btn btn-xs btn-ghost">取消</button>
+              </div>
+              <span id="testMailApiStatus" class="test-status"></span>
+            </div>
+          </div>
+
+          <hr class="divider" />
+
+          <!-- AI Engine -->
+          <div class="form-group">
+            <label class="form-label">AI 总结引擎</label>
+            <div class="radio-cards">
+              <label class="radio-card">
+                <input type="radio" name="engine" value="local" />
+                <div>
+                  <strong>离线本地引擎</strong>
+                  <small>零费用、完全本地隐私处理，支持摘要/待办/分类</small>
+                </div>
+              </label>
+              <label class="radio-card">
+                <input type="radio" name="engine" value="api" />
+                <div>
+                  <strong>大模型流式 API</strong>
+                  <small>支持 DeepSeek / 通义千问 / Kimi / OpenAI / Ollama</small>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <div id="apiConfigFields" class="api-fields">
+            <div class="form-group">
+              <label class="form-label" for="selPreset">AI 服务商预设</label>
+              <select id="selPreset" class="input"></select>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="inpBaseUrl">API Base URL</label>
+              <input id="inpBaseUrl" type="url" class="input" placeholder="https://api.deepseek.com/v1" />
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="inpApiKey">API Key</label>
+              <div class="input-with-btn">
+                <input id="inpApiKey" type="password" class="input" placeholder="sk-..." autocomplete="off" />
+                <button id="btnToggleKeyVis" type="button" class="btn btn-xs btn-outline">显示</button>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="inpModel">模型名称</label>
+              <input id="inpModel" type="text" class="input" placeholder="deepseek-chat" />
+            </div>
+
+            <div class="test-row">
+              <button id="btnTestApi" type="button" class="btn btn-secondary">测试 AI 连接</button>
+              <span id="testApiStatus" class="test-status"></span>
+            </div>
+          </div>
+
+          <hr class="divider" />
+
+          <div class="form-group">
+            <label class="form-label" for="selLanguage">输出语言</label>
+            <select id="selLanguage" class="input">
+              <option value="zh-CN">简体中文</option>
+              <option value="en">English</option>
+            </select>
+          </div>
+
+          <div class="form-group switch-row">
+            <span>定时自动重新拉取收件箱</span>
+            <input id="chkAutoRefresh" type="checkbox" />
+          </div>
+
+          <div id="autoRefreshIntervalGroup" class="form-group">
+            <label class="form-label" for="inpAutoRefreshMinutes">重新拉取间隔 · 分钟</label>
+            <div class="input-with-btn">
+              <input id="inpAutoRefreshMinutes" type="number" class="input" min="10" max="1440" step="1" value="15" />
+              <button type="button" class="btn btn-xs btn-outline refresh-preset-btn" data-mins="10">10分</button>
+              <button type="button" class="btn btn-xs btn-outline refresh-preset-btn" data-mins="30">30分</button>
+              <button type="button" class="btn btn-xs btn-outline refresh-preset-btn" data-mins="60">60分</button>
+            </div>
+            <small class="field-hint">最小支持 10 分钟，开启后按设定间隔静默重新拉取已启用邮箱。</small>
+          </div>
+
+          <hr class="divider" />
+
+          <div class="danger-actions">
+            <button id="btnClearCache" type="button" class="btn btn-xs btn-outline">清空总结缓存</button>
+            <button id="btnClearArchive" type="button" class="btn btn-xs btn-danger">清空归档库</button>
+          </div>
+        </div>
+        <div class="drawer-footer">
+          <button id="btnSaveSettings" type="button" class="btn btn-primary btn-block">保存设置</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Single Non-Stacking Toast -->
+    <div id="toastContainer" class="toast-container"></div>
+
+    <!-- IMAP certificate trust dialog -->
+    <div id="certTrustDialog" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="certTrustTitle">
+      <div class="modal-card">
+        <h2 id="certTrustTitle" class="modal-title">IMAP 服务器证书不受信任</h2>
+        <p id="certTrustIntro" class="modal-text"></p>
+        <dl id="certTrustFacts" class="cert-facts"></dl>
+        <p class="modal-warning">
+          只有在你能确认这是自己的邮箱服务商、或你自建的服务器时，才选择信任。信任后连接仍会加密，但无法再验证服务器身份，存在被中间人截获的风险。该选择会按账号记住，随时可在账号设置的「信任无效 / 自签名证书」里关闭。
+        </p>
+        <div class="modal-actions">
+          <button id="btnCertTrustCancel" type="button" class="btn btn-outline">取消</button>
+          <button id="btnCertTrustAccept" type="button" class="btn btn-danger">仍然信任并继续</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
