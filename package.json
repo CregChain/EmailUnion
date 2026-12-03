@@ -1,9 +1,11 @@
 {
   "name": "maillens-ai-sidebar",
   "version": "1.0.0",
-  "description": "邮简 AI - Chromium 智能邮件总结、沉浸阅读与整理侧边栏扩展（兼容 QQ、163、Outlook、Gmail 等主流邮箱）",
+  "description": "邮简 AI - Chromium 智能邮件总结、原文阅读与整理侧边栏扩展（兼容 QQ、163、Outlook、Gmail 等主流邮箱）",
   "type": "module",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
+  "author": "CregChain",
   "scripts": {
     "icons": "node scripts/generate-icons.mjs",
     "pack": "node scripts/package-zip.mjs",

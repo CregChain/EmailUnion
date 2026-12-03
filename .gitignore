@@ -1,0 +1,28 @@
+# ---- 依赖与构建产物 ----
+node_modules/
+dist/
+*.zip
+
+# ---- 本地托管服务生成物（含本机绝对路径，切勿提交）----
+server/com.maillens.imap_host.json
+server/native-host.cmd
+server/.bridge.pid
+
+# ---- 证书与密钥 ----
+*.pem
+*.key
+*.p12
+*.pfx
+
+# ---- 编辑器与系统文件 ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- 日志与临时文件 ----
+*.log
+npm-debug.log*
+*.tmp
+*.bak

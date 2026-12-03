@@ -234,6 +234,31 @@ test('untrusted IMAP certificates can be reviewed and trusted per account', () =
   assert.match(appJs, /allowInvalidCert = true/);
 });
 
+test('reader features advertised in the README actually exist', () => {
+  const html = read('src/sidepanel/index.html');
+  const appJs = read('src/sidepanel/app.js');
+  const css = read('src/sidepanel/styles.css');
+  const sanitizer = read('src/shared/sanitizer.js');
+
+  // 三种护眼背景：三个按钮 + 两套主题覆盖（default 走基础样式）
+  const themeDots = [...html.matchAll(/class="theme-dot[^"]*"[^>]*data-rtheme="([^"]+)"/g)].map(
+    (m) => m[1]
+  );
+  assert.deepEqual(themeDots.sort(), ['dark', 'default', 'sepia']);
+  assert.match(css, /\[data-reader-theme="sepia"\]/);
+  assert.match(css, /\[data-reader-theme="dark"\]/);
+
+  // 去引用 / 高亮 必须真的接到清洗器上
+  assert.match(appJs, /sanitizeEmailHtml\(rawHtml, \{[\s\S]{0,120}stripQuotes/);
+  const entityTypes = new Set(
+    [...sanitizer.matchAll(/type: '(\w+)',\s*\n\s*regex:/g)].map((m) => m[1])
+  );
+  assert.deepEqual([...entityTypes].sort(), ['code', 'date', 'money', 'url']);
+
+  // 全文翻译依赖大模型 API，离线引擎必须给出明确提示
+  assert.match(appJs, /settings\?\.engine !== 'api'[\s\S]{0,160}全文翻译需要配置大模型 API/);
+});
+
 test('the native host status cannot enter a refresh loop', () => {
   const serviceWorker = read('src/background/service-worker.js');
   const appJs = read('src/sidepanel/app.js');
